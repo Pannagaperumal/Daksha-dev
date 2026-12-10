@@ -4,9 +4,9 @@ import requests
 from django.conf import settings
 from rest_framework import viewsets, filters, status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
+from cases.models import Case
 from .models import Document, DocumentCategory, DocumentVersion, DocumentShare
 from .serializers import (
     DocumentSerializer, DocumentUploadSerializer,
@@ -16,14 +16,16 @@ from .serializers import (
 logger = logging.getLogger(__name__)
 
 
-def ingest_document(document: Document) -> None:
+def ingest_document(document: Document) -> str | None:
     """
     Send an uploaded PDF to the rag-backend app-server so it gets embedded
     into the local vector store and becomes chattable. Best-effort: a
-    failure here does not fail the upload, it just leaves is_indexed=False.
+    failure does not fail the upload; it leaves is_indexed=False and returns
+    the reason (None on success) so the UI can show it and offer a retry.
+    The rag-backend replaces any earlier chunks for the document, so retrying is safe.
     """
     if document.file_extension.lower() != '.pdf':
-        return
+        return None
     try:
         with document.file.open('rb') as f:
             response = requests.post(
@@ -36,11 +38,20 @@ def ingest_document(document: Document) -> None:
                 },
                 timeout=60,
             )
-        response.raise_for_status()
+        if not response.ok:
+            try:
+                detail = response.json().get('error')
+            except ValueError:
+                detail = None
+            return detail or f'RAG server returned {response.status_code}'
         document.is_indexed = True
         document.save(update_fields=['is_indexed'])
-    except Exception:
+        return None
+    except requests.ConnectionError:
+        return 'RAG server is not reachable'
+    except Exception as e:
         logger.exception('Failed to ingest document %s into rag-backend', document.id)
+        return str(e)
 
 
 class DocumentCategoryViewSet(viewsets.ModelViewSet):
@@ -49,7 +60,6 @@ class DocumentCategoryViewSet(viewsets.ModelViewSet):
     """
     queryset = DocumentCategory.objects.all()
     serializer_class = DocumentCategorySerializer
-    permission_classes = [IsAuthenticated]
 
 
 class DocumentViewSet(viewsets.ModelViewSet):
@@ -57,7 +67,6 @@ class DocumentViewSet(viewsets.ModelViewSet):
     ViewSet for managing case documents.
     """
     queryset = Document.objects.all()
-    permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['case', 'document_type', 'category', 'is_confidential']
     search_fields = ['title', 'description', 'tags']
@@ -72,18 +81,32 @@ class DocumentViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        document = serializer.save(uploaded_by=request.user)
-        ingest_document(document)
+        # Every upload goes into one catch-all "case" so the model/vector metadata stay unchanged.
+        library, _ = Case.objects.get_or_create(
+            case_number='LIBRARY',
+            defaults={'title': 'Library', 'description': 'All uploaded documents', 'client_name': '-'},
+        )
+        document = serializer.save(case=library)
+        error = ingest_document(document)
         document.refresh_from_db()
-        return Response(DocumentSerializer(document, context=self.get_serializer_context()).data, status=status.HTTP_201_CREATED)
+        data = {**DocumentSerializer(document, context=self.get_serializer_context()).data, 'ingest_error': error}
+        return Response(data, status=status.HTTP_201_CREATED)
+
+    def perform_destroy(self, instance):
+        # Drop the vectors first so chat can't keep answering from a removed PDF; if the
+        # rag server is down this raises and the document is left intact (user can retry).
+        if instance.is_indexed:
+            requests.delete(f'{settings.RAG_APP_SERVER_URL}/documents/{instance.id}', timeout=30).raise_for_status()
+        instance.file.delete(save=False)
+        instance.delete()
 
     @action(detail=True, methods=['post'])
     def reindex(self, request, pk=None):
         """Retry ingesting a document into the RAG vector store."""
         document = self.get_object()
-        ingest_document(document)
+        error = ingest_document(document)
         document.refresh_from_db()
-        return Response(DocumentSerializer(document, context=self.get_serializer_context()).data)
+        return Response({**DocumentSerializer(document, context=self.get_serializer_context()).data, 'ingest_error': error})
 
 
 class DocumentVersionViewSet(viewsets.ModelViewSet):
@@ -92,12 +115,11 @@ class DocumentVersionViewSet(viewsets.ModelViewSet):
     """
     queryset = DocumentVersion.objects.all()
     serializer_class = DocumentVersionSerializer
-    permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['document']
 
     def perform_create(self, serializer):
-        serializer.save(uploaded_by=self.request.user)
+        serializer.save()
 
 
 class DocumentShareViewSet(viewsets.ModelViewSet):
@@ -106,9 +128,8 @@ class DocumentShareViewSet(viewsets.ModelViewSet):
     """
     queryset = DocumentShare.objects.all()
     serializer_class = DocumentShareSerializer
-    permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['document', 'shared_with']
 
     def perform_create(self, serializer):
-        serializer.save(shared_by=self.request.user)
+        serializer.save()

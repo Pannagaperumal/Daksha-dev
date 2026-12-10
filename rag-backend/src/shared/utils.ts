@@ -36,7 +36,7 @@ export async function loadChatModel(
       model: fullySpecifiedName.slice('local/'.length),
       apiKey: 'not-needed',
       temperature,
-      maxTokens: 200,
+      maxTokens: Number(process.env.CHAT_MAX_TOKENS) || 200,
       configuration: {
         baseURL: process.env.LOCAL_CHAT_URL || 'http://localhost:8081/v1',
       },

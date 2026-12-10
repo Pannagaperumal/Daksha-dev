@@ -66,14 +66,22 @@ function toChromaWhere(
 
 // Self-hosted Chroma vector store (`docker run chromadb/chroma`), embedded
 // with a local model instead of calling out to OpenAI.
-export async function makeChromaRetriever(
-  configuration: typeof BaseConfigurationAnnotation.State,
-): Promise<VectorStoreRetriever> {
-  const embeddings = makeLocalEmbeddings();
-  const vectorStore = new Chroma(embeddings, {
+function makeChromaStore(): Chroma {
+  return new Chroma(makeLocalEmbeddings(), {
     collectionName: process.env.CHROMA_COLLECTION || 'daksha_documents',
     url: process.env.CHROMA_URL || 'http://localhost:8200',
   });
+}
+
+// Removes every chunk ingested for one document.
+export async function deleteDocumentVectors(documentId: string): Promise<void> {
+  await makeChromaStore().delete({ filter: { document: documentId } });
+}
+
+export async function makeChromaRetriever(
+  configuration: typeof BaseConfigurationAnnotation.State,
+): Promise<VectorStoreRetriever> {
+  const vectorStore = makeChromaStore();
   return vectorStore.asRetriever({
     k: configuration.k,
     filter: toChromaWhere(configuration.filterKwargs),

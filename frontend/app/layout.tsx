@@ -1,9 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { AuthProvider } from "@/lib/auth-context";
-import { ToastProvider } from "@/lib/toast-context";
-import Sidebar from "@/components/sidebar";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -17,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Daksha",
-  description: "Legal case management platform",
+  description: "Chat with your documents",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -27,14 +24,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="flex h-full min-h-full bg-neutral-50 text-neutral-900">
-        <AuthProvider>
-          <ToastProvider>
-            <Sidebar />
-            <main className="min-w-0 flex-1 overflow-y-auto">
-              <div className="w-full px-8 py-8">{children}</div>
-            </main>
-          </ToastProvider>
-        </AuthProvider>
+        {children}
       </body>
     </html>
   );

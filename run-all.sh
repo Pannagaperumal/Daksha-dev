@@ -1,13 +1,44 @@
 #!/usr/bin/env bash
-# Start Chroma, the Django backend, the rag-backend app-server (+ LangGraph
+# Start the local llama.cpp models, Chroma, the Django backend, the rag-backend app-server (+ LangGraph
 # dev server for Studio) and the frontend together. Ctrl+C stops them all.
 set -euo pipefail
 set -m   # each background job gets its own process group, so we can kill whole trees
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RAG_PORT="${RAG_PORT:-2100}"          # app-server; must match NEXT_PUBLIC_RAG_URL / RAG_APP_SERVER_URL
+# Local settings: see .env.example. Exported so every service below inherits them.
+# Plain KEY=VALUE lines only (no quotes). A variable already set in the shell wins over the file.
+if [ -f "$ROOT/.env" ]; then
+  while IFS= read -r line; do
+    line="${line%%#*}"
+    [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+    key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
+    val="${val%"${val##*[![:space:]]}"}"   # trim trailing spaces
+    [ -n "${!key+x}" ] || export "$key=$val"
+  done < "$ROOT/.env"
+fi
+
+BACKEND_PORT="${BACKEND_PORT:-8000}"
+RAG_PORT="${RAG_PORT:-2100}"              # app-server
+CHROMA_PORT="${CHROMA_PORT:-8200}"
+CHAT_PORT="${CHAT_PORT:-8081}"
+EMBED_PORT="${EMBED_PORT:-8082}"
 LANGGRAPH_PORT="${LANGGRAPH_PORT:-2024}"  # langgraph dev server, only used by LangGraph Studio
 CHROMA_CONTAINER="${CHROMA_CONTAINER:-daksha-chroma}"
+GPU_LAYERS="${GPU_LAYERS:-99}"
+CHAT_CONTEXT="${CHAT_CONTEXT:-4096}"
+# Local models (llama.cpp). Override in .env if your paths differ.
+LLAMA_SERVER="${LLAMA_SERVER:-$HOME/llama.cpp/build/bin/llama-server}"
+CHAT_MODEL="${CHAT_MODEL:-$HOME/models/qwen2.5-1.5b-instruct-q4_k_m.gguf}"
+EMBED_MODEL="${EMBED_MODEL:-$(ls "$HOME"/.cache/huggingface/hub/models--ggml-org--embeddinggemma-300M-qat-q4_0-GGUF/snapshots/*/*.gguf 2>/dev/null | head -1 || true)}"
+
+# Service URLs follow the ports above unless set explicitly in .env.
+export APP_SERVER_PORT="$RAG_PORT"
+export LOCAL_CHAT_URL="${LOCAL_CHAT_URL:-http://localhost:$CHAT_PORT/v1}"
+export LOCAL_EMBEDDINGS_URL="${LOCAL_EMBEDDINGS_URL:-http://localhost:$EMBED_PORT/v1}"
+export CHROMA_URL="${CHROMA_URL:-http://localhost:$CHROMA_PORT}"
+export RAG_APP_SERVER_URL="${RAG_APP_SERVER_URL:-http://localhost:$RAG_PORT}"   # used by Django
+export NEXT_PUBLIC_RAG_URL="${NEXT_PUBLIC_RAG_URL:-http://localhost:$RAG_PORT}"
+export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://localhost:$BACKEND_PORT/api}"
 
 pids=()
 cleanup() {
@@ -42,24 +73,35 @@ fi
 [ -f "$ROOT/rag-backend/.env" ] || echo "[rag] warning: rag-backend/.env missing (copy .env.example and fill in keys)"
 [ -f "$ROOT/frontend/.env.local" ] || cp "$ROOT/frontend/.env.local.example" "$ROOT/frontend/.env.local"
 
-# --- Chroma vector store (localhost:8200) ---
+# --- Chroma vector store (localhost:$CHROMA_PORT) ---
 if docker inspect "$CHROMA_CONTAINER" >/dev/null 2>&1; then
   docker start "$CHROMA_CONTAINER" >/dev/null
 else
-  docker run -d --name "$CHROMA_CONTAINER" -p 8200:8000 chromadb/chroma:latest >/dev/null
+  docker run -d --name "$CHROMA_CONTAINER" -p "$CHROMA_PORT":8000 chromadb/chroma:latest >/dev/null
 fi
-echo "[chroma] running ($CHROMA_CONTAINER on :8200)"
+echo "[chroma] running ($CHROMA_CONTAINER on :$CHROMA_PORT)"
+
+# --- Local model servers (skipped if the port is already in use) ---
+for f in "$LLAMA_SERVER" "$CHAT_MODEL" "$EMBED_MODEL"; do
+  [ -f "$f" ] || { echo "[llama] missing file: ${f:-<embedding model not found>} (set LLAMA_SERVER / CHAT_MODEL / EMBED_MODEL)"; exit 1; }
+done
+port_busy() { ss -ltn 2>/dev/null | grep -q ":$1 "; }
+if port_busy "$CHAT_PORT"; then echo "[llama] chat model: :$CHAT_PORT already in use, reusing"
+else start llama-chat  "$ROOT" "$LLAMA_SERVER" -m "$CHAT_MODEL"  --port "$CHAT_PORT"  -ngl "$GPU_LAYERS" -c "$CHAT_CONTEXT"; fi
+if port_busy "$EMBED_PORT"; then echo "[llama] embeddings: :$EMBED_PORT already in use, reusing"
+else start llama-embd  "$ROOT" "$LLAMA_SERVER" -m "$EMBED_MODEL" --port "$EMBED_PORT" --embeddings -ngl "$GPU_LAYERS"; fi
 
 # --- Launch ---
-start backend  "$ROOT/backend"     .venv/bin/python manage.py runserver 0.0.0.0:8000
-start rag      "$ROOT/rag-backend" env APP_SERVER_PORT="$RAG_PORT" npx tsx src/app-server.ts
+start backend  "$ROOT/backend"     .venv/bin/python manage.py runserver 0.0.0.0:$BACKEND_PORT
+start rag      "$ROOT/rag-backend" npx tsx src/app-server.ts
 start langgraph "$ROOT/rag-backend" npx @langchain/langgraph-cli dev --port "$LANGGRAPH_PORT" --no-browser
 start frontend "$ROOT/frontend"    npm run dev
 
 echo
-echo "  Backend:  http://localhost:8000/swagger/"
+echo "  Backend:  http://localhost:$BACKEND_PORT/swagger/"
 echo "  RAG:      http://localhost:$RAG_PORT/health"
 echo "  Studio:   https://smith.langchain.com/studio?baseUrl=http://localhost:$LANGGRAPH_PORT"
+echo "  Models:   chat :$CHAT_PORT, embeddings :$EMBED_PORT"
 echo "  Frontend: http://localhost:3000"
 echo "  Press Ctrl+C to stop everything."
 echo

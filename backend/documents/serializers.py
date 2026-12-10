@@ -64,6 +64,7 @@ class DocumentUploadSerializer(serializers.ModelSerializer):
         model = Document
         fields = ['case', 'title', 'description', 'document_type', 
                   'category', 'file', 'is_confidential', 'tags']
+        extra_kwargs = {'case': {'required': False}}
         
     def validate_file(self, value):
         # Validate file size (10MB limit set in settings)
