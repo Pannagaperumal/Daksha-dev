@@ -76,6 +76,7 @@ export interface RagHealth {
   chroma?: ServiceHealth; // absent when the rag server is down
   chat?: ServiceHealth;
   embeddings?: ServiceHealth;
+  vision?: ServiceHealth; // also absent when no image model is set up
 }
 
 export async function ragHealth(): Promise<RagHealth> {

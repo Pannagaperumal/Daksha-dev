@@ -43,6 +43,7 @@ class Document(models.Model):
     category = models.ForeignKey(DocumentCategory, on_delete=models.SET_NULL, null=True, blank=True)
     
     file = models.FileField(upload_to=document_upload_path)
+    source_url = models.URLField(max_length=2000, blank=True, help_text="Web page or file this document was saved from.")
     file_size = models.BigIntegerField(default=0)
     file_extension = models.CharField(max_length=10, blank=True)
     

@@ -2,6 +2,7 @@ from rest_framework import serializers
 from .models import Document, DocumentCategory, DocumentVersion, DocumentShare
 from accounts.serializers import LawyerUserSerializer
 from cases.models import Case
+from .links import LinkError, fetch_link
 
 
 class DocumentCategorySerializer(serializers.ModelSerializer):
@@ -46,10 +47,10 @@ class DocumentSerializer(serializers.ModelSerializer):
         model = Document
         fields = ['id', 'case', 'case_number', 'case_title', 'title',
                   'description', 'document_type', 'category', 'category_detail',
-                  'file', 'file_size', 'file_extension', 'uploaded_by',
+                  'file', 'source_url', 'file_size', 'file_extension', 'uploaded_by',
                   'uploaded_by_detail', 'is_confidential', 'tags', 'is_indexed',
                   'versions_count', 'shares_count', 'created_at', 'updated_at']
-        read_only_fields = ['id', 'file_size', 'file_extension', 'uploaded_by',
+        read_only_fields = ['id', 'source_url', 'file_size', 'file_extension', 'uploaded_by',
                            'is_indexed', 'created_at', 'updated_at']
     
     def get_versions_count(self, obj):
@@ -63,8 +64,27 @@ class DocumentUploadSerializer(serializers.ModelSerializer):
     class Meta:
         model = Document
         fields = ['case', 'title', 'description', 'document_type', 
-                  'category', 'file', 'is_confidential', 'tags']
-        extra_kwargs = {'case': {'required': False}}
+                  'category', 'file', 'source_url', 'is_confidential', 'tags']
+        extra_kwargs = {
+            'case': {'required': False},
+            'file': {'required': False},
+            'title': {'required': False},
+        }
+
+    def validate(self, attrs):
+        # Send either a file or a link; a link is downloaded once and stored as the document's file.
+        url = attrs.get('source_url')
+        if bool(url) == bool(attrs.get('file')):
+            raise serializers.ValidationError("Send either a file or a source_url")
+        if url:
+            try:
+                title, attrs['file'] = fetch_link(url)
+            except LinkError as e:
+                raise serializers.ValidationError({'source_url': str(e)})
+        else:
+            title = attrs['file'].name
+        attrs.setdefault('title', title[:500])
+        return attrs
         
     def validate_file(self, value):
         # Validate file size (10MB limit set in settings)

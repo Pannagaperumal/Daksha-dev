@@ -22,6 +22,7 @@ RAG_PORT="${RAG_PORT:-2100}"              # app-server
 CHROMA_PORT="${CHROMA_PORT:-8200}"
 CHAT_PORT="${CHAT_PORT:-8081}"
 EMBED_PORT="${EMBED_PORT:-8082}"
+VISION_PORT="${VISION_PORT:-8083}"
 LANGGRAPH_PORT="${LANGGRAPH_PORT:-2024}"  # langgraph dev server, only used by LangGraph Studio
 CHROMA_CONTAINER="${CHROMA_CONTAINER:-daksha-chroma}"
 GPU_LAYERS="${GPU_LAYERS:-99}"
@@ -30,6 +31,10 @@ CHAT_CONTEXT="${CHAT_CONTEXT:-4096}"
 LLAMA_SERVER="${LLAMA_SERVER:-$HOME/llama.cpp/build/bin/llama-server}"
 CHAT_MODEL="${CHAT_MODEL:-$HOME/models/qwen2.5-1.5b-instruct-q4_k_m.gguf}"
 EMBED_MODEL="${EMBED_MODEL:-$(ls "$HOME"/.cache/huggingface/hub/models--ggml-org--embeddinggemma-300M-qat-q4_0-GGUF/snapshots/*/*.gguf 2>/dev/null | head -1 || true)}"
+# Optional: reads uploaded images. Without these two files everything else still works.
+VISION_MODEL="${VISION_MODEL:-$HOME/models/Qwen3VL-2B-Instruct-Q4_K_M.gguf}"
+VISION_MMPROJ="${VISION_MMPROJ:-$HOME/models/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf}"
+VISION_GPU_LAYERS="${VISION_GPU_LAYERS:-0}"   # 0 fits next to the other two models on a 4 GB GPU
 
 # Service URLs follow the ports above unless set explicitly in .env.
 export APP_SERVER_PORT="$RAG_PORT"
@@ -90,6 +95,13 @@ if port_busy "$CHAT_PORT"; then echo "[llama] chat model: :$CHAT_PORT already in
 else start llama-chat  "$ROOT" "$LLAMA_SERVER" -m "$CHAT_MODEL"  --port "$CHAT_PORT"  -ngl "$GPU_LAYERS" -c "$CHAT_CONTEXT"; fi
 if port_busy "$EMBED_PORT"; then echo "[llama] embeddings: :$EMBED_PORT already in use, reusing"
 else start llama-embd  "$ROOT" "$LLAMA_SERVER" -m "$EMBED_MODEL" --port "$EMBED_PORT" --embeddings -ngl "$GPU_LAYERS"; fi
+if [ -f "$VISION_MODEL" ] && [ -f "$VISION_MMPROJ" ]; then
+  export LOCAL_VISION_URL="${LOCAL_VISION_URL:-http://localhost:$VISION_PORT/v1}"
+  if port_busy "$VISION_PORT"; then echo "[llama] vision model: :$VISION_PORT already in use, reusing"
+  else start llama-vision "$ROOT" "$LLAMA_SERVER" -m "$VISION_MODEL" --mmproj "$VISION_MMPROJ" --port "$VISION_PORT" -ngl "$VISION_GPU_LAYERS" -c 4096 -np 1 --image-max-tokens 1024; fi
+else
+  echo "[llama] no vision model found: images can't be indexed (see \"Images\" in README.md)"
+fi
 
 # --- Launch ---
 start backend  "$ROOT/backend"     .venv/bin/python manage.py runserver 0.0.0.0:$BACKEND_PORT

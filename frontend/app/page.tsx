@@ -39,6 +39,7 @@ function HealthFooter() {
         { label: "Embeddings", ...dep(rag.embeddings) },
         { label: "Vector search", ...dep(rag.chroma) },
         { label: "Answer generation", ...dep(rag.chat) },
+        ...(rag.vision ? [{ label: "Image reading", ...rag.vision }] : []),
       ]);
     }
     check();
@@ -117,31 +118,38 @@ function Steps({ steps }: { steps: string[] }) {
   );
 }
 
+const isImage = (d: DocumentItem) => [".png", ".jpg", ".jpeg", ".webp"].includes(d.file_extension);
+const icon = (d?: DocumentItem) => (d?.source_url ? "🔗" : d && isImage(d) ? "🖼️" : "📄");
+
 function SourceCards({ sources, docs }: { sources: ChatSource[]; docs: DocumentItem[] }) {
   // One chip per document, even when several of its chunks matched.
-  const seen = new Map<string, { title: string; url?: string }>();
+  const seen = new Map<string, { title: string; doc?: DocumentItem }>();
   for (const s of sources) {
     const key = s.metadata.document ?? s.metadata.title ?? "";
     if (!seen.has(key))
       seen.set(key, {
         title: s.metadata.title ?? "Document",
-        url: docs.find((d) => String(d.id) === s.metadata.document)?.file,
+        doc: docs.find((d) => String(d.id) === s.metadata.document),
       });
   }
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs">
       <span className="text-neutral-400">Sources:</span>
       {[...seen.values()].map((d, i) =>
-        d.url ? (
+        d.doc ? (
           <a
             key={i}
-            href={d.url}
+            href={d.doc.source_url || d.doc.file}
             target="_blank"
             rel="noreferrer"
-            title="Open PDF"
-            className="rounded-full border border-neutral-200 bg-white px-2.5 py-0.5 text-neutral-700 hover:bg-neutral-50"
+            title="Open source"
+            className="rounded-2xl border border-neutral-200 bg-white px-2.5 py-0.5 text-neutral-700 hover:bg-neutral-50"
           >
-            📄 {d.title}
+            {isImage(d.doc) && (
+              // eslint-disable-next-line @next/next/no-img-element -- local file served by Django
+              <img src={d.doc.file} alt="" className="my-1 max-h-40 rounded" />
+            )}
+            {icon(d.doc)} {d.title}
           </a>
         ) : (
           <span key={i} className="rounded-full border border-neutral-200 bg-white px-2.5 py-0.5 text-neutral-700">
@@ -267,6 +275,7 @@ function BlockView({ block }: { block: Block }) {
 export default function Home() {
   const [docs, setDocs] = useState<DocumentItem[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [link, setLink] = useState("");
   const [retrying, setRetrying] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [scope, setScope] = useState(""); // "" = all documents
@@ -290,24 +299,37 @@ export default function Home() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [turns, asking]);
 
-  async function onUpload(file: File | undefined) {
-    if (!file) return;
+  async function add(name: string, form: FormData): Promise<boolean> {
     setUploading(true);
     setUploadError(null);
     try {
-      const form = new FormData();
-      form.append("title", file.name);
-      form.append("document_type", "other");
-      form.append("file", file);
       const doc = await api.post<DocumentItem>("/documents/documents/", form);
-      if (doc.file_extension === ".pdf" && !doc.is_indexed)
-        setUploadError(`"${file.name}" was uploaded but couldn't be indexed. ${friendlyError(doc.ingest_error)}`);
+      if (!doc.is_indexed)
+        setUploadError(`"${name}" was added but couldn't be indexed. ${friendlyError(doc.ingest_error)}`);
       await load();
+      return true;
     } catch (err) {
-      setUploadError(`Couldn't upload "${file.name}". ${friendlyError(err instanceof Error ? err.message : "")}`);
+      setUploadError(`Couldn't add "${name}". ${friendlyError(err instanceof Error ? err.message : "")}`);
+      return false;
     } finally {
       setUploading(false);
     }
+  }
+
+  function onUpload(file: File | undefined) {
+    if (!file) return;
+    const form = new FormData();
+    form.append("title", file.name);
+    form.append("file", file);
+    add(file.name, form);
+  }
+
+  async function onAddLink(e: FormEvent) {
+    e.preventDefault();
+    const url = link.trim();
+    const form = new FormData();
+    form.append("source_url", url);
+    if (await add(url, form)) setLink("");
   }
 
   async function retry(d: DocumentItem) {
@@ -375,10 +397,10 @@ export default function Home() {
       <aside className="flex flex-col rounded-lg border border-neutral-200 bg-white md:w-80 md:flex-shrink-0">
         <h1 className="border-b border-neutral-200 px-4 py-3 text-base font-semibold">Daksha</h1>
         <label className="m-3 flex cursor-pointer flex-col items-center rounded-md border border-dashed border-neutral-300 px-3 py-5 text-sm text-neutral-500 hover:bg-neutral-50">
-          {uploading ? "Uploading & indexing…" : "Click to upload a PDF"}
+          {uploading ? "Adding & indexing…" : "Click to upload a PDF, image or text file"}
           <input
             type="file"
-            accept=".pdf"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md"
             className="hidden"
             disabled={uploading}
             onChange={(e) => {
@@ -387,6 +409,25 @@ export default function Home() {
             }}
           />
         </label>
+        <form onSubmit={onAddLink} className="mx-3 mb-3 flex gap-2">
+          <input
+            type="url"
+            required
+            aria-label="Web link"
+            placeholder="…or paste a link"
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            disabled={uploading}
+            className="min-w-0 flex-1 rounded-md border border-neutral-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={uploading || !link.trim()}
+            className="rounded-md border border-neutral-300 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+          >
+            Add
+          </button>
+        </form>
         {uploadError && (
           <div className="mx-3 mb-2 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
             <span className="flex-1">{uploadError}</span>
@@ -400,15 +441,20 @@ export default function Home() {
           {docs.map((d) => (
             <li key={d.id} className="flex items-center justify-between gap-2 px-4 py-2.5">
               <div className="min-w-0">
-                <a href={d.file} target="_blank" rel="noreferrer" className="block truncate text-sm hover:underline">
-                  {d.title}
+                <a
+                  href={d.source_url || d.file}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block truncate text-sm hover:underline"
+                >
+                  {icon(d)} {d.title}
                 </a>
                 <span className={`text-xs ${d.is_indexed ? "text-green-600" : "text-red-600"}`}>
                   {d.is_indexed ? "Ready" : "Not indexed"}
                 </span>
               </div>
               <div className="flex flex-shrink-0 items-center gap-2 text-xs">
-                {!d.is_indexed && d.file_extension === ".pdf" && (
+                {!d.is_indexed && (
                   <button
                     onClick={() => retry(d)}
                     disabled={retrying !== null}
@@ -446,7 +492,7 @@ export default function Home() {
         <div className="flex min-h-64 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
           {turns.length === 0 && (
             <p className="text-sm text-neutral-400">
-              Upload a PDF, then ask a question. Runs on a local model, so replies can take a while.
+              Add a PDF, image, text file or web link, then ask a question. Runs on a local model, so replies can take a while.
             </p>
           )}
           {turns.map((t, i) => {

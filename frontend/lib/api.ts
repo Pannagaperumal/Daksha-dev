@@ -53,6 +53,7 @@ export interface DocumentItem {
   id: number;
   title: string;
   file: string;
+  source_url: string; // set when added from a link
   file_size: number;
   file_extension: string;
   is_indexed: boolean;

@@ -1,6 +1,6 @@
 /**
  * Small HTTP wrapper around the ingestion/retrieval graphs for the Daksha
- * app: accepts an uploaded PDF and ingests it into the local Chroma vector
+ * app: accepts an uploaded PDF, image or text file and ingests it into the local Chroma vector
  * store, and answers chat questions scoped to a case/document.
  *
  * This talks to the compiled graphs directly (in-process) rather than going
@@ -61,13 +61,59 @@ async function up(url: string): Promise<{ up: boolean; ms: number }> {
 const llamaBase = (url: string) => url.replace(/\/v1\/?$/, '');
 
 app.get('/health', async (_req, res) => {
-  const [chroma, chat, embeddings] = await Promise.all([
+  const visionUrl = process.env.LOCAL_VISION_URL;
+  const [chroma, chat, embeddings, vision] = await Promise.all([
     up(`${process.env.CHROMA_URL || 'http://localhost:8200'}/api/v2/heartbeat`),
     up(`${llamaBase(process.env.LOCAL_CHAT_URL || 'http://localhost:8081/v1')}/health`),
     up(`${llamaBase(process.env.LOCAL_EMBEDDINGS_URL || 'http://localhost:8082/v1')}/health`),
+    visionUrl ? up(`${llamaBase(visionUrl)}/health`) : undefined, // optional: left out when not set up
   ]);
-  res.json({ status: 'ok', services: { chroma, chat, embeddings } });
+  res.json({ status: 'ok', services: { chroma, chat, embeddings, vision } });
 });
+
+const VISION_PROMPT = `Describe this image so it can be found by a text search later.
+First copy all readable text exactly as written, including names, dates and amounts.
+Then describe in a few sentences what the image shows. Do not guess at anything you cannot see.`;
+
+// Images become text once, at upload, so search and chat treat them like any other document.
+async function describeImage(file: Express.Multer.File): Promise<string> {
+  const base = process.env.LOCAL_VISION_URL;
+  if (!base) throw new Error('Vision model is not set up');
+  const r = await fetch(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(280000),
+    body: JSON.stringify({
+      model: 'local',
+      temperature: 0,
+      max_tokens: 1000,
+      repeat_penalty: 1.1, // without these two, dense images send the small model into an endless loop
+      repeat_last_n: 256,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'image_url',
+              image_url: { url: `data:${file.mimetype};base64,${file.buffer.toString('base64')}` },
+            },
+            { type: 'text', text: VISION_PROMPT },
+          ],
+        },
+      ],
+    }),
+  });
+  if (!r.ok) throw new Error(`Vision model could not read the image: ${await r.text()}`);
+  return (await r.json()).choices?.[0]?.message?.content ?? '';
+}
+
+async function extractText(file: Express.Multer.File): Promise<string> {
+  if (file.mimetype.startsWith('image/')) return describeImage(file);
+  if (file.mimetype.startsWith('text/')) return file.buffer.toString('utf8');
+  // pdf-parse sometimes fails its first read of a valid file ("bad XRef entry") and succeeds on the second.
+  const parsed = await pdfParse(file.buffer).catch(() => pdfParse(file.buffer));
+  return parsed.text ?? '';
+}
 
 app.post('/ingest', upload.single('file'), async (req, res) => {
   try {
@@ -84,10 +130,9 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
       return res.status(400).json({ error: 'case and document are required' });
     }
 
-    const parsed = await pdfParse(file.buffer);
-    const text = parsed.text?.trim();
+    const text = (await extractText(file)).trim();
     if (!text) {
-      return res.status(422).json({ error: 'Could not extract text from PDF' });
+      return res.status(422).json({ error: 'Could not extract text from the file' });
     }
 
     const splitter = new RecursiveCharacterTextSplitter({
@@ -345,7 +390,7 @@ app.post('/chat', async (req, res) => {
     if (documents.length === 0) {
       res.write(JSON.stringify({ sources: [] }) + '\n');
       res.write(
-        JSON.stringify({ token: 'No matching indexed documents found. Upload a PDF first.' }) + '\n',
+        JSON.stringify({ token: 'No matching indexed documents found. Add a file or link first.' }) + '\n',
       );
       return res.end();
     }
