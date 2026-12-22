@@ -13,7 +13,7 @@ Daksha is a document assistant for legal work. You add the material you have (PD
 
 **Status:** a single-user local app. There is no login, so don't expose it to a network. The backend also has API models for lawyers and cases, but the current screen only covers documents and chat.
 
-**Built with:** Next.js, Django REST Framework, Node.js, LangChain / LangGraph, Chroma and llama.cpp. The RAG service started from the [ai-pdf-chatbot-langchain](https://github.com/mayooear/ai-pdf-chatbot-langchain) template.
+**Built with:** Next.js, Django REST Framework, Node.js, LangChain / LangGraph, Chroma and llama.cpp.
 
 ## Contents
 

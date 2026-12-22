@@ -2,7 +2,6 @@
   "name": "daksha-rag-backend",
   "version": "0.0.1",
   "description": "Indexing, image reading and document chat for Daksha",
-  "author": "Mayo Oshin",
   "license": "MIT",
   "private": true,
   "type": "module",
