@@ -11,7 +11,8 @@ const ROUTER_SYSTEM_PROMPT = ChatPromptTemplate.fromMessages([
 const RESPONSE_SYSTEM_PROMPT = ChatPromptTemplate.fromMessages([
   [
     'system',
-    `Answer using ONLY the <documents> below, from this case's PDFs. Be
+    `Answer using ONLY the <documents> below, from this case's files,
+web pages and image descriptions. Be
 specific (quote names/dates/amounts). If not covered, say "The uploaded
 documents don't mention that." Max 5 sentences unless a list is asked for.
 

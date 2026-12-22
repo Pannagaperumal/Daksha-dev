@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: AI PDF Chatbot LangGraph API
+  title: Daksha RAG LangGraph API
   description: |
-    API documentation for the AI PDF Chatbot powered by LangChain and LangGraph.
+    API documentation for the Daksha RAG powered by LangChain and LangGraph.
     This API provides endpoints for document ingestion and retrieval-based question answering.
   version: 1.0.0
   contact:

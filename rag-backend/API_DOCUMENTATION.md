@@ -2,7 +2,7 @@
 
 ## Overview
 
-The AI PDF Chatbot API is built on LangGraph and provides endpoints for document ingestion and retrieval-based question answering. The API follows RESTful principles and supports real-time streaming through Server-Sent Events (SSE).
+The Daksha RAG API is built on LangGraph and provides endpoints for document ingestion and retrieval-based question answering. The API follows RESTful principles and supports real-time streaming through Server-Sent Events (SSE).
 
 ## Base URL
 
@@ -483,6 +483,6 @@ The interactive documentation includes:
 ## Support
 
 For issues and questions:
-- GitHub Issues: [https://github.com/mayooear/ai-pdf-chatbot-langchain/issues](https://github.com/mayooear/ai-pdf-chatbot-langchain/issues)
+- GitHub Issues: [https://github.com/Pannagaperumal/Daksha-dev/issues](https://github.com/Pannagaperumal/Daksha-dev/issues)
 - Documentation: This file and the interactive Swagger UI
 - LangGraph Documentation: [https://langchain-ai.github.io/langgraph/](https://langchain-ai.github.io/langgraph/)

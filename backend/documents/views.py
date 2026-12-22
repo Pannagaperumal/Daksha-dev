@@ -15,28 +15,40 @@ from .serializers import (
 
 logger = logging.getLogger(__name__)
 
+# What the rag-backend can turn into searchable text.
+INGEST_TYPES = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.txt': 'text/plain',
+    '.md': 'text/markdown',
+}
+
 
 def ingest_document(document: Document) -> str | None:
     """
-    Send an uploaded PDF to the rag-backend app-server so it gets embedded
+    Send an uploaded PDF, image or text file to the rag-backend app-server so it gets embedded
     into the local vector store and becomes chattable. Best-effort: a
     failure does not fail the upload; it leaves is_indexed=False and returns
     the reason (None on success) so the UI can show it and offer a retry.
     The rag-backend replaces any earlier chunks for the document, so retrying is safe.
     """
-    if document.file_extension.lower() != '.pdf':
-        return None
+    content_type = INGEST_TYPES.get(document.file_extension.lower())
+    if not content_type:
+        return f'Unsupported file type: {document.file_extension or "unknown"}'
     try:
         with document.file.open('rb') as f:
             response = requests.post(
                 f'{settings.RAG_APP_SERVER_URL}/ingest',
-                files={'file': (document.file.name, f, 'application/pdf')},
+                files={'file': (document.file.name, f, content_type)},
                 data={
                     'case': str(document.case_id),
                     'document': str(document.id),
                     'title': document.title,
                 },
-                timeout=60,
+                timeout=300,  # reading an image on CPU can take minutes
             )
         if not response.ok:
             try:
@@ -93,7 +105,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
         return Response(data, status=status.HTTP_201_CREATED)
 
     def perform_destroy(self, instance):
-        # Drop the vectors first so chat can't keep answering from a removed PDF; if the
+        # Drop the vectors first so chat can't keep answering from a removed document; if the
         # rag server is down this raises and the document is left intact (user can retry).
         if instance.is_indexed:
             requests.delete(f'{settings.RAG_APP_SERVER_URL}/documents/{instance.id}', timeout=30).raise_for_status()

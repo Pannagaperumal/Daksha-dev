@@ -11,11 +11,7 @@ import { v4 as uuidv4 } from 'uuid';
 export function reduceDocs(
   existing?: Document[],
   newDocs?:
-    | Document[]
-    | { [key: string]: any }[]
-    | string[]
-    | string
-    | 'delete',
+    Document[] | { [key: string]: any }[] | string[] | string | 'delete',
 ): Document[] {
   if (newDocs === 'delete') {
     return [];
@@ -41,7 +37,7 @@ export function reduceDocs(
         existingIds.add(itemId);
       } else if (typeof item === 'object') {
         const metadata = (item as Document).metadata ?? {};
-        let itemId = metadata.uuid ?? uuidv4();
+        const itemId = metadata.uuid ?? uuidv4();
 
         if (!existingIds.has(itemId)) {
           if ('pageContent' in item) {

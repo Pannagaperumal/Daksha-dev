@@ -30,10 +30,8 @@ describe('Prompt Templates', () => {
         question: 'Tell me about the capital of France.',
       });
 
-      console.log(formattedPrompt.toString());
-
       expect(formattedPrompt.toString()).toContain(
-        'You are an assistant for question-answering tasks',
+        'Answer using ONLY the <documents> below',
       );
       expect(formattedPrompt.toString()).toContain(context);
       expect(formattedPrompt.toString()).toContain(question);

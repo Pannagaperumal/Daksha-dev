@@ -1,121 +1,239 @@
 # Daksha
 
-Daksha is a legal case management platform with an AI-powered document/PDF chatbot built in. It has two backend services and (soon) a frontend:
+**Ask questions about your legal documents, and get answers with sources, entirely on your own computer.**
 
-- **`backend/`** — Django REST API for the core legal platform: lawyer users, cases, and case documents.
-- **`rag-backend/`** — a Node.js/TypeScript LangGraph service that ingests PDFs, stores embeddings in a vector store (Supabase), and answers questions over them using an LLM (OpenAI or another LangChain-supported provider).
-- **`frontend/`** — not built yet. There is currently no UI; both backends are consumed directly via their REST/HTTP APIs.
+## About
 
-> This repo started from the [`ai-pdf-chatbot-langchain`](https://github.com/mayooear/ai-pdf-chatbot-langchain) template (the RAG piece in `rag-backend/`), and the Django `backend/` legal-platform app was added on top. The root `package.json` still lists a `frontend` workspace from that original template — ignore it until a real frontend exists here.
+Daksha is a document assistant for legal work. You add the material you have (PDFs, photos and scans of papers, web pages, notes), then ask questions in plain language. Daksha finds the passages that matter, answers from those passages only, and shows which documents it used.
 
-## Table of Contents
+- **Private by design.** The AI models run locally with [llama.cpp](https://github.com/ggml-org/llama.cpp). Documents and questions are not sent to a cloud AI service. The only outside request the app makes for your content is downloading a web link you add.
+- **More than PDFs.** Images are read by a local vision model, and web pages are saved as text, so both can be searched like any other document.
+- **Answers you can check.** Every answer lists its sources, with a preview for images and a link to the original.
+- **Runs on modest hardware.** It is developed on a laptop with a 4 GB GPU, and also runs without one, more slowly. See [PERFORMANCE.md](PERFORMANCE.md).
 
-1. [Architecture](#architecture)
-2. [Prerequisites](#prerequisites)
-3. [Running the Django backend](#running-the-django-backend)
-4. [Running the rag-backend](#running-the-rag-backend)
-5. [Environment Variables](#environment-variables)
-6. [API Overview](#api-overview)
-7. [Customizing the RAG Agent](#customizing-the-rag-agent)
-8. [Troubleshooting](#troubleshooting)
+**Status:** a single-user local app. There is no login, so don't expose it to a network. The backend also has API models for lawyers and cases, but the current screen only covers documents and chat.
 
----
+**Built with:** Next.js, Django REST Framework, Node.js, LangChain / LangGraph, Chroma and llama.cpp.
 
-## Architecture
+## Contents
 
-```ascii
-┌───────────────────────────┐          ┌────────────────────────────┐
-│ backend/ (Django)         │          │ rag-backend/ (LangGraph)    │
-│ - accounts, cases,        │          │ - ingestion_graph            │
-│   documents REST API      │          │ - retrieval_graph             │
-│ - SQLite (dev), DRF,      │          │ - vector store: Supabase      │
-│   Swagger/OpenAPI docs    │          │ - LLM: OpenAI (or other)      │
-│ - port 8000               │          │ - port 2024                   │
-└───────────────────────────┘          └────────────────────────────┘
+- [What you can add](#what-you-can-add)
+- [How it works](#how-it-works)
+- [Quick start](#quick-start)
+- [Images](#images)
+- [Settings](#settings)
+- [API](#api)
+- [Project layout](#project-layout)
+- [Tests](#tests)
+- [Troubleshooting](#troubleshooting)
+
+## What you can add
+
+| Source | Formats | How it becomes searchable |
+|---|---|---|
+| Documents | `.pdf` | Text is taken from the PDF |
+| Images | `.png`, `.jpg`, `.jpeg`, `.webp` | A local vision model copies the text and describes the picture |
+| Text | `.txt`, `.md` | Used as is |
+| Web links | Web pages, or a link straight to any type above | Downloaded once; pages are saved as text |
+
+The limit is 10 MB per file or link. Not supported yet: audio, video, Word files, pictures inside PDFs, and scanned PDFs (upload the pages as images instead).
+
+## How it works
+
+### Services
+
+```mermaid
+flowchart LR
+    U([You]) --> FE["Frontend<br/>Next.js :3000"]
+    FE -->|"add, list, remove"| DJ["Documents API<br/>Django :8000"]
+    FE -->|"ask, health"| RAG["RAG server<br/>Node.js :2100"]
+    DJ -->|"file to index"| RAG
+    DJ --> DB[("SQLite and<br/>media files")]
+    DJ -.->|"download a link"| WEB(["Public web"])
+    RAG --> CH[("Chroma :8200<br/>search index")]
+    subgraph models ["Local AI models (llama.cpp)"]
+        CHAT["Chat :8081<br/>Qwen2.5 1.5B"]
+        EMB["Embeddings :8082<br/>EmbeddingGemma 300M"]
+        VIS["Vision :8083, optional<br/>Qwen3-VL 2B"]
+    end
+    RAG --> CHAT
+    RAG --> EMB
+    RAG --> VIS
 ```
 
-The two services are independent today — there is no wiring between the Django app's `documents` model and the `rag-backend` ingestion graph yet. Each is run and used separately.
+`run-all.sh` also starts a LangGraph Studio server on port 2024. It is only for debugging.
 
-## Prerequisites
+### Adding a document
 
-- **Python 3.12+** for the Django backend
-- **Node.js v20+** and **npm** (or Yarn) for `rag-backend`
-- **OpenAI API key** (or another LangChain-supported LLM provider key) and a **Supabase project** if you want `rag-backend` to actually answer questions (see [Environment Variables](#environment-variables)) — without these it still starts and its API is reachable, but ingestion/retrieval calls will fail.
+```mermaid
+flowchart TD
+    A{"File or link?"} -->|Link| B["Check the address is public,<br/>then download it"]
+    A -->|File| D
+    B -->|"Web page"| C["Keep the readable text"]
+    B -->|"PDF, image or text"| D["Save the file"]
+    C --> D
+    D --> E{"File type"}
+    E -->|PDF| F["Extract text"]
+    E -->|Image| G["Vision model writes out<br/>the text and a description"]
+    E -->|Text| H["Read as is"]
+    F --> I["Split into passages<br/>of about 500 characters"]
+    G --> I
+    H --> I
+    I --> J["Turn each passage<br/>into a vector"]
+    J --> K[("Store in Chroma")]
+    K --> L(["Ready to ask"])
+```
 
-## Running the Django backend
+If indexing fails, the document is still saved and marked **Not indexed**, with a **Retry** button.
+
+### Asking a question
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant FE as Frontend
+    participant RAG as RAG server
+    participant EMB as Embeddings
+    participant CH as Chroma
+    participant LLM as Chat model
+    You->>FE: Ask a question
+    FE->>RAG: POST /chat
+    RAG->>EMB: Turn the question into a vector
+    RAG->>CH: Find the closest passages
+    CH-->>RAG: Top 2 (RETRIEVAL_K)
+    RAG-->>FE: Sources
+    RAG->>LLM: Question and passages
+    LLM-->>FE: Answer, word by word (through the RAG server)
+    opt CHAT_CARDS=on
+        RAG->>LLM: Pick a layout and fill it in
+        RAG-->>FE: Cards and follow-up questions
+    end
+```
+
+## Quick start
+
+These steps are for Linux. For Windows, see [PERFORMANCE.md](PERFORMANCE.md#5-running-on-windows).
+
+**You need**
+
+- Python 3.12 or newer, Node.js 20 or newer, and Docker (for Chroma)
+- [llama.cpp](https://github.com/ggml-org/llama.cpp), built so that `~/llama.cpp/build/bin/llama-server` exists
+- A chat model at `~/models/qwen2.5-1.5b-instruct-q4_k_m.gguf`
+- An embedding model: `embeddinggemma-300M-qat-q4_0` from `ggml-org`, in the Hugging Face cache
+- Optional: the vision model, see [Images](#images)
+
+If your files are somewhere else, set their paths in `.env`.
+
+**Run it**
 
 ```bash
-cd backend
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python manage.py migrate
-.venv/bin/python manage.py runserver 0.0.0.0:8000
+cp .env.example .env    # optional: every value has a default
+./run-all.sh
 ```
 
-- API root: `http://localhost:8000/api/`
-- Swagger UI: `http://localhost:8000/swagger/`
-- ReDoc: `http://localhost:8000/redoc/`
-- Django admin: `http://localhost:8000/admin/` (create a superuser first with `manage.py createsuperuser`)
+The script installs dependencies, updates the database and starts everything. Open <http://localhost:3000>. Ctrl+C stops everything except the Chroma container.
 
-Uses SQLite by default (`backend/db.sqlite3`), so no external database setup is needed for local dev.
+> The search index lives inside the `daksha-chroma` container. Removing that container deletes the index.
 
-## Running the rag-backend
+## Images
+
+Reading images needs an extra model (about 1.6 GB to download). Without it everything else works, and images are saved but marked **Not indexed**.
 
 ```bash
-cd rag-backend
-npm install --legacy-peer-deps   # peer-dep conflict between langchain/typeorm packages as of this writing
-cp .env.example .env             # then fill in real keys, see below
-npx @langchain/langgraph-cli dev --port 2024
+cd ~/models
+base=https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main
+curl -fLO "$base/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+curl -fLO "$base/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
 ```
 
-- API: `http://localhost:2024`
-- Studio UI link is printed on startup (opens LangGraph Studio pointed at your local server)
-- `GET /info` and `POST /assistants/search` are good smoke-test endpoints once it's up
+Restart `./run-all.sh`, then press **Retry** on any image that was not indexed. WebP images also need `ffmpeg` installed.
 
-## Environment Variables
+An image takes roughly 10 to 30 seconds with a GPU, and a minute or more without. Small or blurry text can be misread, so check the original for anything important.
 
-`rag-backend/.env` (copy from `rag-backend/.env.example`):
+## Settings
+
+All settings are in `.env` at the project root, and [`.env.example`](.env.example) explains each one. The most useful:
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `CHAT_CARDS` | Show cards and follow-up questions (one more model call per answer) | `on` |
+| `RETRIEVAL_K` | Passages used per answer | `2` |
+| `CHAT_MAX_TOKENS` | Longest answer | `200` |
+| `GPU_LAYERS` | Chat and embedding layers on the GPU (`0` = CPU) | `99` |
+| `VISION_GPU_LAYERS` | Vision layers on the GPU. Use `99` only with 6 GB or more | `0` |
+
+## API
+
+**Documents API** (Django, port 8000). Full reference at <http://localhost:8000/swagger/>.
+
+| Request | Purpose |
+|---|---|
+| `GET /api/documents/documents/` | List documents |
+| `POST /api/documents/documents/` | Add one: send either `file` or `source_url`; `title` is optional |
+| `POST /api/documents/documents/{id}/reindex/` | Try indexing again |
+| `DELETE /api/documents/documents/{id}/` | Remove the document and its index entries |
+
+```bash
+curl -F "file=@receipt.png" http://localhost:8000/api/documents/documents/
+curl -F "source_url=https://example.com/" http://localhost:8000/api/documents/documents/
+```
+
+A document that was saved but could not be indexed returns `is_indexed: false` and the reason in `ingest_error`. `/api/accounts/` and `/api/cases/` exist too, but the current screen does not use them.
+
+**RAG server** (Node.js, port 2100)
+
+| Request | Purpose |
+|---|---|
+| `POST /chat` | Ask: `{"query": "...", "document": "<id, optional>"}`. Streams one JSON object per line |
+| `POST /ingest` | Index a file. Used by Django |
+| `DELETE /documents/{id}` | Remove a document from the index. Used by Django |
+| `GET /health` | Status of the services it depends on |
+
+## Project layout
 
 ```
-OPENAI_API_KEY=your-openai-api-key-here
-SUPABASE_URL=your-supabase-url-here
-SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key-here
-
-LANGCHAIN_TRACING_V2=false           # set true only if you have a real LangSmith key
-LANGCHAIN_API_KEY=your-langsmith-api-key-here   # optional
-LANGCHAIN_PROJECT=ai-agent-pdf-chatbot          # optional
+backend/                 Django API
+  documents/             uploads, links (links.py), calls to the RAG server
+  accounts/, cases/      lawyer and case models
+frontend/                Next.js app (app/page.tsx is the whole screen)
+rag-backend/             Node.js RAG service
+  src/app-server.ts      indexing, image reading, chat, cards
+  src/shared/            vector store and model loading
+  src/ingestion_graph/, src/retrieval_graph/   LangGraph graphs and prompts
+scripts/e2e.py           end-to-end check of all the services
+run-all.sh               starts everything
+PERFORMANCE.md           speed measurements and hardware advice
 ```
 
-Notes:
-- Leave `LANGCHAIN_TRACING_V2=false` unless you have a valid `LANGCHAIN_API_KEY` — with tracing on and no/invalid key, the dev server logs a `403 Forbidden` from LangSmith on every startup (harmless, but noisy).
-- `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` need a `documents` table and `match_documents` function set up per the [LangChain Supabase vector store docs](https://js.langchain.com/docs/integrations/vectorstores/supabase/).
+## Tests
 
-The Django `backend/` has no required environment variables for local development — `SECRET_KEY`, `DEBUG`, and the SQLite path are hardcoded in `legal_platform/settings.py` for now. Treat that as fine for local dev only, not production.
+CI runs all of these on every pull request.
 
-## API Overview
+```bash
+backend/.venv/bin/python backend/manage.py test accounts cases documents
+npm run lint --workspace frontend && npm run build --workspace frontend
+(cd rag-backend && npm run lint && npm run typecheck && npm test)
 
-The Django backend exposes:
+# End to end: needs Chroma running, no AI models
+docker start daksha-chroma
+backend/.venv/bin/python scripts/e2e.py
+```
 
-- `POST /api/accounts/register/` — register a lawyer user
-- `/api/accounts/users/` — user profile CRUD (`me`, `update_profile`, `change_password` actions)
-- `/api/cases/cases/` — case CRUD (`my_cases`, `statistics`, `add_comment`, `comments` actions)
-- `/api/cases/labels/`, `/api/cases/comments/`
-- `/api/documents/documents/` — document CRUD, with `category`/`case`/`is_confidential` filtering
-- `/api/documents/categories/`, `/api/documents/versions/`, `/api/documents/shares/`
-
-Full request/response schemas are in Swagger (`/swagger/`). Most endpoints require an authenticated user.
-
-## Customizing the RAG Agent
-
-- `rag-backend/src/shared/configuration.ts` — shared defaults (vector store, `k` value, filter kwargs) for both graphs.
-- `rag-backend/src/retrieval_graph/prompts.ts` — prompts used by the retrieval graph.
-- `rag-backend/src/shared/retrieval.ts` — add a new retriever function here (and register it in `makeRetriever`) to swap the vector store.
-- `rag-backend/src/ingestion_graph/graph.ts` / `retrieval_graph/graph.ts` — the actual LangGraph graph definitions.
+The end-to-end check starts the real Django API and RAG server against a real Chroma. It adds a text file and an image, asks questions, checks that the right source is used, then removes them and checks they are gone. Small stand-ins replace the AI models, so it tests how the services work together, not answer quality. It uses temporary data and never touches your documents.
 
 ## Troubleshooting
 
-1. **Swagger shows no endpoints / 404 on API routes** — make sure `legal_platform/urls.py` includes each app's `urls.py` under `/api/...` (this was previously missing entirely; see git history). Restart `runserver` after adding new installed apps or dependencies — Django's autoreloader does not recover from an import error on its own.
-2. **`ModuleNotFoundError: No module named 'django_filters'`** — `pip install -r requirements.txt` in the backend's venv, then restart the server (a fresh process, not just a file save).
-3. **`rag-backend` install fails with `ERESOLVE`** — use `npm install --legacy-peer-deps`; there's an unresolved peer-dependency conflict between `@langchain/community`/`langchain`'s optional `typeorm` dependency and `better-sqlite3`.
-4. **`rag-backend` logs a `403 Forbidden` fetching `/sessions` on startup** — `LANGCHAIN_TRACING_V2=true` with no/invalid `LANGCHAIN_API_KEY`. Set it to `false` or provide a real key.
-5. **No frontend** — there isn't one yet in this repo. Both APIs above are usable directly (curl, Postman, Swagger UI) until a UI is built.
+Open **System health** at the bottom of the page first. It shows which service is down.
+
+| Problem | What to do |
+|---|---|
+| An image says "Not indexed" | Install the vision model (see [Images](#images)), restart, then press **Retry** |
+| A link can't be added | It must be public. Pages that need a login or JavaScript can't be read, and private network addresses are blocked on purpose |
+| A scanned PDF has no text | Upload the pages as images |
+| The chat model stops at startup with "out of memory" | Keep `VISION_GPU_LAYERS=0`, or lower `GPU_LAYERS` |
+| `npm install` fails in `rag-backend` with `ERESOLVE` | Use `npm install --legacy-peer-deps` |
+| Startup says a model file is missing | Set `LLAMA_SERVER`, `CHAT_MODEL` or `EMBED_MODEL` in `.env` |
+
+## License
+
+[MIT](LICENSE)
