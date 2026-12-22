@@ -1,7 +1,7 @@
 {
-  "name": "backend",
+  "name": "daksha-rag-backend",
   "version": "0.0.1",
-  "description": "Chat with your PDF using this AI agent",
+  "description": "Indexing, image reading and document chat for Daksha",
   "author": "Mayo Oshin",
   "license": "MIT",
   "private": true,
@@ -16,15 +16,14 @@
     "test:related": "jest --findRelatedTests",
     "test:coverage": "jest --coverage",
     "test:int": "jest --testPathPattern=\\.int\\.test\\.ts$",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format": "prettier --write 'src/**/*.ts' '__tests__/**/*.ts'",
+    "format:check": "prettier --check 'src/**/*.ts' '__tests__/**/*.ts'",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
-    "lint:langgraph-json": "node scripts/checkLanggraphPaths.js",
-    "lint:all": "yarn lint & yarn lint:langgraph-json",
     "langgraph:dev": "npx @langchain/langgraph-cli dev",
     "docs": "npx tsx src/docs-server.ts",
-    "app-server": "npx tsx src/app-server.ts"
+    "app-server": "npx tsx src/app-server.ts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@langchain/community": "^0.3.26",
@@ -54,6 +53,7 @@
     "@types/jest": "^29.5.0",
     "@types/multer": "^2.2.0",
     "@types/node": "^22.10.6",
+    "@types/pdf-parse": "^1.1.5",
     "@typescript-eslint/eslint-plugin": "5.59.8",
     "@typescript-eslint/parser": "5.59.8",
     "cross-env": "^7.0.3",

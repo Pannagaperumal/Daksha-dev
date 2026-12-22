@@ -73,10 +73,9 @@ fi
 
 # --- Node dependencies ---
 [ -d "$ROOT/rag-backend/node_modules" ] || (cd "$ROOT/rag-backend" && npm install --legacy-peer-deps)
-[ -d "$ROOT/frontend/node_modules" ]    || (cd "$ROOT/frontend" && npm install)
+[ -d "$ROOT/node_modules" ]             || (cd "$ROOT" && npm install)   # frontend workspace
 
-[ -f "$ROOT/rag-backend/.env" ] || echo "[rag] warning: rag-backend/.env missing (copy .env.example and fill in keys)"
-[ -f "$ROOT/frontend/.env.local" ] || cp "$ROOT/frontend/.env.local.example" "$ROOT/frontend/.env.local"
+[ -f "$ROOT/rag-backend/.env" ] || echo "[rag] no rag-backend/.env, using the local defaults"
 
 # --- Chroma vector store (localhost:$CHROMA_PORT) ---
 if docker inspect "$CHROMA_CONTAINER" >/dev/null 2>&1; then

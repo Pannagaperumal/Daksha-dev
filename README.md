@@ -200,17 +200,26 @@ rag-backend/             Node.js RAG service
   src/app-server.ts      indexing, image reading, chat, cards
   src/shared/            vector store and model loading
   src/ingestion_graph/, src/retrieval_graph/   LangGraph graphs and prompts
+scripts/e2e.py           end-to-end check of all the services
 run-all.sh               starts everything
 PERFORMANCE.md           speed measurements and hardware advice
 ```
 
 ## Tests
 
+CI runs all of these on every pull request.
+
 ```bash
-cd backend && .venv/bin/python manage.py test
-cd frontend && npx tsc --noEmit && npx eslint app lib
-cd rag-backend && npx jest    # the older template tests currently fail
+backend/.venv/bin/python backend/manage.py test accounts cases documents
+npm run lint --workspace frontend && npm run build --workspace frontend
+(cd rag-backend && npm run lint && npm run typecheck && npm test)
+
+# End to end: needs Chroma running, no AI models
+docker start daksha-chroma
+backend/.venv/bin/python scripts/e2e.py
 ```
+
+The end-to-end check starts the real Django API and RAG server against a real Chroma. It adds a text file and an image, asks questions, checks that the right source is used, then removes them and checks they are gone. Small stand-ins replace the AI models, so it tests how the services work together, not answer quality. It uses temporary data and never touches your documents.
 
 ## Troubleshooting
 

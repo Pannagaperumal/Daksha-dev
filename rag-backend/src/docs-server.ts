@@ -22,12 +22,12 @@ if (!fs.existsSync(docsPath)) {
 app.use(express.static(docsPath));
 
 // Health check endpoint
-app.get('/health', (req, res) => {
+app.get('/health', (_req, res) => {
   res.json({ status: 'healthy', service: 'api-documentation' });
 });
 
 // Redirect root to docs
-app.get('/', (req, res) => {
+app.get('/', (_req, res) => {
   res.redirect('/index.html');
 });
 

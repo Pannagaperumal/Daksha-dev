@@ -27,7 +27,7 @@ const SUPPORTED_PROVIDERS = [
  */
 export async function loadChatModel(
   fullySpecifiedName: string,
-  temperature: number = 0.2,
+  temperature = 0.2,
 ): Promise<BaseChatModel> {
   // Local models served by llama.cpp's OpenAI-compatible /v1/chat/completions
   // endpoint (e.g. `llama-server -m <model>.gguf --port 8081`).

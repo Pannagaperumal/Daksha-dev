@@ -64,8 +64,12 @@ app.get('/health', async (_req, res) => {
   const visionUrl = process.env.LOCAL_VISION_URL;
   const [chroma, chat, embeddings, vision] = await Promise.all([
     up(`${process.env.CHROMA_URL || 'http://localhost:8200'}/api/v2/heartbeat`),
-    up(`${llamaBase(process.env.LOCAL_CHAT_URL || 'http://localhost:8081/v1')}/health`),
-    up(`${llamaBase(process.env.LOCAL_EMBEDDINGS_URL || 'http://localhost:8082/v1')}/health`),
+    up(
+      `${llamaBase(process.env.LOCAL_CHAT_URL || 'http://localhost:8081/v1')}/health`,
+    ),
+    up(
+      `${llamaBase(process.env.LOCAL_EMBEDDINGS_URL || 'http://localhost:8082/v1')}/health`,
+    ),
     visionUrl ? up(`${llamaBase(visionUrl)}/health`) : undefined, // optional: left out when not set up
   ]);
   res.json({ status: 'ok', services: { chroma, chat, embeddings, vision } });
@@ -95,7 +99,9 @@ async function describeImage(file: Express.Multer.File): Promise<string> {
           content: [
             {
               type: 'image_url',
-              image_url: { url: `data:${file.mimetype};base64,${file.buffer.toString('base64')}` },
+              image_url: {
+                url: `data:${file.mimetype};base64,${file.buffer.toString('base64')}`,
+              },
             },
             { type: 'text', text: VISION_PROMPT },
           ],
@@ -103,7 +109,8 @@ async function describeImage(file: Express.Multer.File): Promise<string> {
       ],
     }),
   });
-  if (!r.ok) throw new Error(`Vision model could not read the image: ${await r.text()}`);
+  if (!r.ok)
+    throw new Error(`Vision model could not read the image: ${await r.text()}`);
   return (await r.json()).choices?.[0]?.message?.content ?? '';
 }
 
@@ -118,10 +125,11 @@ async function extractText(file: Express.Multer.File): Promise<string> {
 app.post('/ingest', upload.single('file'), async (req, res) => {
   try {
     const file = req.file;
-    const { case: caseId, document: documentId, title } = req.body as Record<
-      string,
-      string
-    >;
+    const {
+      case: caseId,
+      document: documentId,
+      title,
+    } = req.body as Record<string, string>;
 
     if (!file) {
       return res.status(400).json({ error: 'file is required' });
@@ -132,7 +140,9 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
 
     const text = (await extractText(file)).trim();
     if (!text) {
-      return res.status(422).json({ error: 'Could not extract text from the file' });
+      return res
+        .status(422)
+        .json({ error: 'Could not extract text from the file' });
     }
 
     const splitter = new RecursiveCharacterTextSplitter({
@@ -154,7 +164,13 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
     await deleteDocumentVectors(String(documentId));
     await ingestionGraph.invoke(
       { docs },
-      { configurable: baseConfigurable() },
+      {
+        configurable: {
+          ...baseConfigurable(),
+          docsFile: '',
+          useSampleDocs: false,
+        },
+      },
     );
 
     res.json({ status: 'ingested', chunks: docs.length });
@@ -176,7 +192,9 @@ app.delete('/documents/:id', async (req, res) => {
 
 // CHAT_CARDS=off disables rich cards entirely (no extra model call, plain UI).
 const cardsOn = () =>
-  !['off', 'false', '0', 'no'].includes((process.env.CHAT_CARDS || 'on').toLowerCase());
+  !['off', 'false', '0', 'no'].includes(
+    (process.env.CHAT_CARDS || 'on').toLowerCase(),
+  );
 
 // The model picks a layout per block. One flat shape keeps the grammar small enough for a 1.5B model:
 //   facts/steps -> items [{label,value}] | table (also used for comparisons) -> columns + rows | callout -> text
@@ -189,19 +207,29 @@ const CARDS_SCHEMA = {
       items: {
         type: 'object',
         properties: {
-          type: { type: 'string', enum: ['facts', 'steps', 'table', 'callout', 'compare'] },
+          type: {
+            type: 'string',
+            enum: ['facts', 'steps', 'table', 'callout', 'compare'],
+          },
           title: { type: 'string' },
           items: {
             type: 'array',
             maxItems: 10,
             items: {
               type: 'object',
-              properties: { label: { type: 'string' }, value: { type: 'string' } },
+              properties: {
+                label: { type: 'string' },
+                value: { type: 'string' },
+              },
               required: ['label', 'value'],
             },
           },
           columns: { type: 'array', maxItems: 4, items: { type: 'string' } },
-          rows: { type: 'array', maxItems: 8, items: { type: 'array', maxItems: 4, items: { type: 'string' } } },
+          rows: {
+            type: 'array',
+            maxItems: 8,
+            items: { type: 'array', maxItems: 4, items: { type: 'string' } },
+          },
           text: { type: 'string' },
           entities: {
             type: 'array',
@@ -215,7 +243,10 @@ const CARDS_SCHEMA = {
                   maxItems: 6,
                   items: {
                     type: 'object',
-                    properties: { label: { type: 'string' }, value: { type: 'string' } },
+                    properties: {
+                      label: { type: 'string' },
+                      value: { type: 'string' },
+                    },
                     required: ['label', 'value'],
                   },
                 },
@@ -257,7 +288,8 @@ interface Cards {
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-const strs = (v: unknown) => (Array.isArray(v) ? v.map(str).filter(Boolean) : []);
+const strs = (v: unknown) =>
+  Array.isArray(v) ? v.map(str).filter(Boolean) : [];
 
 // Never trust model output shape: keep only blocks that have what their layout needs.
 function cleanBlock(raw: any): Block | null {
@@ -272,7 +304,9 @@ function cleanBlock(raw: any): Block | null {
     case 'table': {
       const columns = strs(raw.columns).slice(0, 4);
       const rows = (Array.isArray(raw.rows) ? raw.rows : [])
-        .map((r: unknown) => (Array.isArray(r) ? r.map((c) => str(c)).slice(0, 4) : []))
+        .map((r: unknown) =>
+          Array.isArray(r) ? r.map((c) => str(c)).slice(0, 4) : [],
+        )
         .filter((r: string[]) => r.some(Boolean));
       return rows.length ? { type: 'table', title, columns, rows } : null;
     }
@@ -284,8 +318,12 @@ function cleanBlock(raw: any): Block | null {
             .map((i: any) => ({ label: str(i?.label), value: str(i?.value) }))
             .filter((i: { label: string; value: string }) => i.value),
         }))
-        .filter((e: { name: string; items: unknown[] }) => e.name && e.items.length);
-      return entities.length >= 2 ? { type: 'compare', title, entities: entities.slice(0, 3) } : null;
+        .filter(
+          (e: { name: string; items: unknown[] }) => e.name && e.items.length,
+        );
+      return entities.length >= 2
+        ? { type: 'compare', title, entities: entities.slice(0, 3) }
+        : null;
     }
     case 'callout': {
       const text = str(raw.text);
@@ -298,14 +336,28 @@ function cleanBlock(raw: any): Block | null {
 
 // A 1.5B model often picks the wrong layout, so force it when the wording is unambiguous.
 function layoutHint(question: string): 'compare' | 'steps' | null {
-  if (/\b(compare|comparison|versus|vs\.?|differences?|differ|difference between)\b/i.test(question)) return 'compare';
-  if (/\b(step[- ]by[- ]step|steps|how (do|can|should|to)|procedure|process)\b/i.test(question)) return 'steps';
+  if (
+    /\b(compare|comparison|versus|vs\.?|differences?|differ|difference between)\b/i.test(
+      question,
+    )
+  )
+    return 'compare';
+  if (
+    /\b(step[- ]by[- ]step|steps|how (do|can|should|to)|procedure|process)\b/i.test(
+      question,
+    )
+  )
+    return 'steps';
   return null;
 }
 
 // Second, schema-constrained model call (llama.cpp grammar), so even a small model returns
 // valid JSON. Best-effort: any failure just means no cards, never an error to the user.
-async function extractCards(question: string, context: string, answer: string): Promise<Cards | null> {
+async function extractCards(
+  question: string,
+  context: string,
+  answer: string,
+): Promise<Cards | null> {
   try {
     const base = process.env.LOCAL_CHAT_URL || 'http://localhost:8081/v1';
     const hint = layoutHint(question);
@@ -321,7 +373,10 @@ async function extractCards(question: string, context: string, answer: string): 
               maxItems: 1,
               items: {
                 ...CARDS_SCHEMA.properties.blocks.items,
-                properties: { ...CARDS_SCHEMA.properties.blocks.items.properties, type: { type: 'string', enum: [hint] } },
+                properties: {
+                  ...CARDS_SCHEMA.properties.blocks.items.properties,
+                  type: { type: 'string', enum: [hint] },
+                },
               },
             },
           },
@@ -337,13 +392,21 @@ async function extractCards(question: string, context: string, answer: string): 
         max_tokens: 600,
         messages: [
           { role: 'system', content: CARDS_PROMPT },
-          { role: 'user', content: `Excerpts:\n${context}\n\nQuestion: ${question}\nAnswer given: ${answer}` },
+          {
+            role: 'user',
+            content: `Excerpts:\n${context}\n\nQuestion: ${question}\nAnswer given: ${answer}`,
+          },
         ],
-        response_format: { type: 'json_schema', json_schema: { name: 'cards', strict: true, schema } },
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: 'cards', strict: true, schema },
+        },
       }),
     });
     if (!r.ok) return null;
-    const parsed = JSON.parse((await r.json()).choices?.[0]?.message?.content ?? '');
+    const parsed = JSON.parse(
+      (await r.json()).choices?.[0]?.message?.content ?? '',
+    );
     const blocks = (Array.isArray(parsed.blocks) ? parsed.blocks : [])
       .map(cleanBlock)
       .filter((b: Block | null): b is Block => b !== null)
@@ -358,7 +421,11 @@ async function extractCards(question: string, context: string, answer: string): 
 
 app.post('/chat', async (req, res) => {
   try {
-    const { query, case: caseId, document: documentId } = req.body as {
+    const {
+      query,
+      case: caseId,
+      document: documentId,
+    } = req.body as {
       query?: string;
       case?: string;
       document?: string;
@@ -373,7 +440,8 @@ app.post('/chat', async (req, res) => {
     // on slow local inference.
     // Headers go out now so the UI can show progress; later errors are sent as an {error} line.
     res.setHeader('Content-Type', 'application/x-ndjson');
-    const step = (status: string) => res.write(JSON.stringify({ status }) + '\n');
+    const step = (status: string) =>
+      res.write(JSON.stringify({ status }) + '\n');
     step('Searching documents…');
     const t0 = Date.now();
     const configuration = baseConfigurable(caseId, documentId);
@@ -390,7 +458,10 @@ app.post('/chat', async (req, res) => {
     if (documents.length === 0) {
       res.write(JSON.stringify({ sources: [] }) + '\n');
       res.write(
-        JSON.stringify({ token: 'No matching indexed documents found. Add a file or link first.' }) + '\n',
+        JSON.stringify({
+          token:
+            'No matching indexed documents found. Add a file or link first.',
+        }) + '\n',
       );
       return res.end();
     }
@@ -417,8 +488,7 @@ app.post('/chat', async (req, res) => {
           );
           first = false;
         }
-        const token =
-          typeof chunk.content === 'string' ? chunk.content : '';
+        const token = typeof chunk.content === 'string' ? chunk.content : '';
         if (token) {
           answer += token;
           res.write(JSON.stringify({ token }) + '\n');
@@ -433,7 +503,9 @@ app.post('/chat', async (req, res) => {
       step('Building cards…');
       const t1 = Date.now();
       const cards = await extractCards(query, context, answer);
-      console.log(`cards extraction: ${Date.now() - t1}ms ${cards ? 'ok' : 'none'}`);
+      console.log(
+        `cards extraction: ${Date.now() - t1}ms ${cards ? 'ok' : 'none'}`,
+      );
       if (cards) res.write(JSON.stringify({ cards }) + '\n');
     }
     res.end();
