@@ -75,7 +75,8 @@ fi
 [ -d "$ROOT/rag-backend/node_modules" ] || (cd "$ROOT/rag-backend" && npm install --legacy-peer-deps)
 [ -d "$ROOT/node_modules" ]             || (cd "$ROOT" && npm install)   # frontend workspace
 
-[ -f "$ROOT/rag-backend/.env" ] || echo "[rag] no rag-backend/.env, using the local defaults"
+# LangGraph Studio stops if this file is missing. Its values are the local defaults.
+[ -f "$ROOT/rag-backend/.env" ] || cp "$ROOT/rag-backend/.env.example" "$ROOT/rag-backend/.env"
 
 # --- Chroma vector store (localhost:$CHROMA_PORT) ---
 if docker inspect "$CHROMA_CONTAINER" >/dev/null 2>&1; then
