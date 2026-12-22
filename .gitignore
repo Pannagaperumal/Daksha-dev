@@ -63,3 +63,6 @@ backend/cases/migrations/__pycache__/
 backend/documents/migrations/__pycache__/
 brag-output
 
+
+# local database: holds user accounts and document details
+backend/db.sqlite3
