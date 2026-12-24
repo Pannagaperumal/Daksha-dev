@@ -2,6 +2,10 @@
 
 **Ask questions about your legal documents, and get answers with sources, entirely on your own computer.**
 
+[![Daksha launch video: unplug the internet, and it still answers](docs/launch.jpg)](docs/launch.mp4)
+
+*Click the picture to watch the video, about 25 seconds with sound.*
+
 ## About
 
 Daksha is a document assistant for legal work. You add the material you have (PDFs, photos and scans of papers, web pages, notes), then ask questions in plain language. Daksha finds the passages that matter, answers from those passages only, and shows which documents it used.
