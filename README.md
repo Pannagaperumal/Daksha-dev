@@ -2,9 +2,9 @@
 
 **Ask questions about your legal documents, and get answers with sources, entirely on your own computer.**
 
-[![Daksha launch video: unplug the internet, and it still answers](docs/launch.jpg)](docs/launch.mp4)
+[![Daksha launch video: unplug the internet, and it still answers](docs/launch.gif)](docs/launch.mp4)
 
-*Click the picture to watch the video, about 25 seconds with sound.*
+*Preview without sound. Click it for the full video with sound. The screen is a redraw, and reading an image really takes 10 to 30 seconds.*
 
 ## About
 
