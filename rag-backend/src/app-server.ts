@@ -18,6 +18,7 @@ import { RecursiveCharacterTextSplitter } from 'langchain/text_splitter';
 import { graph as ingestionGraph } from './ingestion_graph/graph.js';
 import { makeRetriever, deleteDocumentVectors } from './shared/retrieval.js';
 import { loadChatModel } from './shared/utils.js';
+import { chatFetch, chatServer } from './shared/chatServer.js';
 import { formatDocs } from './retrieval_graph/utils.js';
 import { RESPONSE_SYSTEM_PROMPT } from './retrieval_graph/prompts.js';
 
@@ -49,10 +50,15 @@ function baseConfigurable(caseId?: string, documentId?: string) {
 }
 
 // Reachability of the services this server depends on, for the UI's health panel.
-async function up(url: string): Promise<{ up: boolean; ms: number }> {
+async function up(
+  url: string,
+  headers?: Record<string, string>,
+): Promise<{ up: boolean; ms: number }> {
   const t = Date.now();
   try {
-    const ok = (await fetch(url, { signal: AbortSignal.timeout(2000) })).ok;
+    const ok = (
+      await fetch(url, { headers, signal: AbortSignal.timeout(2000) })
+    ).ok;
     return { up: ok, ms: Date.now() - t };
   } catch {
     return { up: false, ms: Date.now() - t };
@@ -60,13 +66,22 @@ async function up(url: string): Promise<{ up: boolean; ms: number }> {
 }
 const llamaBase = (url: string) => url.replace(/\/v1\/?$/, '');
 
+function chatUp() {
+  try {
+    const { baseURL, apiKey, gateway } = chatServer();
+    return gateway
+      ? up(`${baseURL}/models`, { Authorization: `Bearer ${apiKey}` }) // checks the key too
+      : up(`${llamaBase(baseURL)}/health`);
+  } catch {
+    return { up: false, ms: 0 }; // a setting is missing, the chat says which one
+  }
+}
+
 app.get('/health', async (_req, res) => {
   const visionUrl = process.env.LOCAL_VISION_URL;
   const [chroma, chat, embeddings, vision] = await Promise.all([
     up(`${process.env.CHROMA_URL || 'http://localhost:8200'}/api/v2/heartbeat`),
-    up(
-      `${llamaBase(process.env.LOCAL_CHAT_URL || 'http://localhost:8081/v1')}/health`,
-    ),
+    chatUp(),
     up(
       `${llamaBase(process.env.LOCAL_EMBEDDINGS_URL || 'http://localhost:8082/v1')}/health`,
     ),
@@ -359,7 +374,7 @@ async function extractCards(
   answer: string,
 ): Promise<Cards | null> {
   try {
-    const base = process.env.LOCAL_CHAT_URL || 'http://localhost:8081/v1';
+    const { baseURL, apiKey, model } = chatServer();
     const hint = layoutHint(question);
     // With a hint: exactly one block, of that type. Otherwise the model chooses.
     const schema = hint
@@ -382,12 +397,15 @@ async function extractCards(
           },
         }
       : CARDS_SCHEMA;
-    const r = await fetch(`${base}/chat/completions`, {
+    const r = await chatFetch(`${baseURL}/chat/completions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
       signal: AbortSignal.timeout(60000),
       body: JSON.stringify({
-        model: 'local',
+        model,
         temperature: 0,
         max_tokens: 600,
         messages: [
