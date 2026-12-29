@@ -12,6 +12,10 @@ const RULES: [RegExp, string][] = [
   [/extract text/i, "No readable text was found — if this is a scanned PDF, upload its pages as images instead."],
   [/xref|invalid (pdf|number)|formaterror|unexpected/i, "This PDF looks damaged or uses an unsupported format. Remove it and upload a re-exported copy."],
   [/10 ?mb|too large|file size/i, "That file is too large (maximum 10 MB)."],
+  [/not allowed:/i, "The gateway's policy doesn't allow this request."],
+  [/monthly budget/i, "The monthly budget for AI answers is used up."],
+  [/key is not valid|GATEWAY_API_KEY/i, "The gateway doesn't accept Daksha's key. Check GATEWAY_API_KEY in .env."],
+  [/can't be (done|checked|recorded) right now/i, "The AI gateway can't take questions right now. Try again in a moment."],
   [/connection error|econnrefused|fetch failed|\b50[234]\b/i, "An AI model isn't running. Check System health, then try again."],
 ];
 

@@ -21,6 +21,7 @@ BACKEND_PORT="${BACKEND_PORT:-8000}"
 RAG_PORT="${RAG_PORT:-2100}"              # app-server
 CHROMA_PORT="${CHROMA_PORT:-8200}"
 CHAT_PORT="${CHAT_PORT:-8081}"
+CHAT_HOST="${CHAT_HOST:-127.0.0.1}"       # address the chat model listens on
 EMBED_PORT="${EMBED_PORT:-8082}"
 VISION_PORT="${VISION_PORT:-8083}"
 LANGGRAPH_PORT="${LANGGRAPH_PORT:-2024}"  # langgraph dev server, only used by LangGraph Studio
@@ -38,7 +39,7 @@ VISION_GPU_LAYERS="${VISION_GPU_LAYERS:-0}"   # 0 fits next to the other two mod
 
 # Service URLs follow the ports above unless set explicitly in .env.
 export APP_SERVER_PORT="$RAG_PORT"
-export LOCAL_CHAT_URL="${LOCAL_CHAT_URL:-http://localhost:$CHAT_PORT/v1}"
+export LOCAL_CHAT_URL="${LOCAL_CHAT_URL:-http://$CHAT_HOST:$CHAT_PORT/v1}"
 export LOCAL_EMBEDDINGS_URL="${LOCAL_EMBEDDINGS_URL:-http://localhost:$EMBED_PORT/v1}"
 export CHROMA_URL="${CHROMA_URL:-http://localhost:$CHROMA_PORT}"
 export RAG_APP_SERVER_URL="${RAG_APP_SERVER_URL:-http://localhost:$RAG_PORT}"   # used by Django
@@ -92,7 +93,7 @@ for f in "$LLAMA_SERVER" "$CHAT_MODEL" "$EMBED_MODEL"; do
 done
 port_busy() { ss -ltn 2>/dev/null | grep -q ":$1 "; }
 if port_busy "$CHAT_PORT"; then echo "[llama] chat model: :$CHAT_PORT already in use, reusing"
-else start llama-chat  "$ROOT" "$LLAMA_SERVER" -m "$CHAT_MODEL"  --port "$CHAT_PORT"  -ngl "$GPU_LAYERS" -c "$CHAT_CONTEXT"; fi
+else start llama-chat  "$ROOT" "$LLAMA_SERVER" -m "$CHAT_MODEL"  --host "$CHAT_HOST" --port "$CHAT_PORT"  -ngl "$GPU_LAYERS" -c "$CHAT_CONTEXT"; fi
 if port_busy "$EMBED_PORT"; then echo "[llama] embeddings: :$EMBED_PORT already in use, reusing"
 else start llama-embd  "$ROOT" "$LLAMA_SERVER" -m "$EMBED_MODEL" --port "$EMBED_PORT" --embeddings -ngl "$GPU_LAYERS"; fi
 if [ -f "$VISION_MODEL" ] && [ -f "$VISION_MMPROJ" ]; then
@@ -114,6 +115,7 @@ echo "  Backend:  http://localhost:$BACKEND_PORT/swagger/"
 echo "  RAG:      http://localhost:$RAG_PORT/health"
 echo "  Studio:   https://smith.langchain.com/studio?baseUrl=http://localhost:$LANGGRAPH_PORT"
 echo "  Models:   chat :$CHAT_PORT, embeddings :$EMBED_PORT"
+[ -z "${GATEWAY_URL:-}" ] || echo "  Gateway:  $GATEWAY_URL (chat goes here, not straight to the chat model)"
 echo "  Frontend: http://localhost:3000"
 echo "  Press Ctrl+C to stop everything."
 echo

@@ -1,6 +1,7 @@
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { initChatModel } from 'langchain/chat_models/universal';
 import { ChatOpenAI } from '@langchain/openai';
+import { chatFetch, chatServer } from './chatServer.js';
 
 const SUPPORTED_PROVIDERS = [
   'openai',
@@ -30,15 +31,19 @@ export async function loadChatModel(
   temperature = 0.2,
 ): Promise<BaseChatModel> {
   // Local models served by llama.cpp's OpenAI-compatible /v1/chat/completions
-  // endpoint (e.g. `llama-server -m <model>.gguf --port 8081`).
+  // endpoint (e.g. `llama-server -m <model>.gguf --port 8081`), or a gateway if one is set.
   if (fullySpecifiedName.startsWith('local/')) {
+    const server = chatServer(fullySpecifiedName.slice('local/'.length));
     return new ChatOpenAI({
-      model: fullySpecifiedName.slice('local/'.length),
-      apiKey: 'not-needed',
+      model: server.model,
+      apiKey: server.apiKey,
+      // A gateway already retries. Doing it twice would hide its error for a minute.
+      ...(server.gateway && { maxRetries: 0 }),
       temperature,
       maxTokens: Number(process.env.CHAT_MAX_TOKENS) || 200,
       configuration: {
-        baseURL: process.env.LOCAL_CHAT_URL || 'http://localhost:8081/v1',
+        baseURL: server.baseURL,
+        fetch: chatFetch as any, // the client's types are for node-fetch
       },
     });
   }

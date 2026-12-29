@@ -10,7 +10,7 @@
 
 Daksha is a document assistant for legal work. You add the material you have (PDFs, photos and scans of papers, web pages, notes), then ask questions in plain language. Daksha finds the passages that matter, answers from those passages only, and shows which documents it used.
 
-- **Private by design.** The AI models run locally with [llama.cpp](https://github.com/ggml-org/llama.cpp). Documents and questions are not sent to a cloud AI service. The only outside request the app makes for your content is downloading a web link you add.
+- **Private by design.** The AI models run locally with [llama.cpp](https://github.com/ggml-org/llama.cpp). Documents and questions are not sent to a cloud AI service, unless you turn on the optional [gateway](#gateway). The only outside request the app makes for your content is downloading a web link you add.
 - **More than PDFs.** Images are read by a local vision model, and web pages are saved as text, so both can be searched like any other document.
 - **Answers you can check.** Every answer lists its sources, with a preview for images and a link to the original.
 - **Runs on modest hardware.** It is developed on a laptop with a 4 GB GPU, and also runs without one, more slowly. See [PERFORMANCE.md](PERFORMANCE.md).
@@ -26,6 +26,7 @@ Daksha is a document assistant for legal work. You add the material you have (PD
 - [Quick start](#quick-start)
 - [Images](#images)
 - [Settings](#settings)
+- [Gateway](#gateway)
 - [API](#api)
 - [Project layout](#project-layout)
 - [Tests](#tests)
@@ -61,6 +62,7 @@ flowchart LR
         VIS["Vision :8083, optional<br/>Qwen3-VL 2B"]
     end
     RAG --> CHAT
+    RAG -.->|"optional"| GW["Gateway, such as Setu"]
     RAG --> EMB
     RAG --> VIS
 ```
@@ -165,6 +167,22 @@ All settings are in `.env` at the project root, and [`.env.example`](.env.exampl
 | `CHAT_MAX_TOKENS` | Longest answer | `200` |
 | `GPU_LAYERS` | Chat and embedding layers on the GPU (`0` = CPU) | `99` |
 | `VISION_GPU_LAYERS` | Vision layers on the GPU. Use `99` only with 6 GB or more | `0` |
+
+### Gateway
+
+Off by default. Daksha is complete without it.
+
+Turn it on to send chat through a gateway with an OpenAI-compatible API, such as [Setu](https://github.com/Pannagaperumal/setu). It can switch to another model when one fails, and it keeps track of usage and a budget. Set these in `.env` and restart:
+
+| Setting | Meaning |
+|---|---|
+| `GATEWAY_URL` | For example `http://localhost:8080/v1`. Leave it empty to use the local model |
+| `GATEWAY_API_KEY` | The key that the gateway gave you |
+| `GATEWAY_MODEL` | A model name from the gateway's list (default `local`) |
+
+- **Privacy:** questions and the matching passages go to the model that the gateway uses. If that is a cloud model, they leave your computer. Images and search always stay local.
+- **Failures:** if the gateway is down or refuses, Daksha says so. It never switches to another model on its own.
+- **Tracing:** the RAG server logs the gateway's request ID for each answer.
 
 ## API
 
